@@ -55,25 +55,83 @@ func New(base, token string) *Client {
 	return &Client{base: strings.TrimRight(base, "/"), token: token, http: &http.Client{Timeout: 30 * time.Second}}
 }
 
+// MaxRetries is how many times a request is retried after HTTP 429. The radar
+// rate-limits per client IP (60 writes and 240 reads a minute by default), so
+// several agents behind one address hit it during a large batch.
+var MaxRetries = 4
+
+// sleep waits for d or until ctx ends; replaced in tests.
+var sleep = defaultSleep
+
+func defaultSleep(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func (c *Client) do(ctx context.Context, method, path string, query url.Values, body, out any) error {
 	u := c.base + path
 	if len(query) > 0 {
 		u += "?" + query.Encode()
 	}
-	var rd io.Reader
+	var payload []byte
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
 			return err
 		}
-		rd = bytes.NewReader(b)
+		payload = b
+	}
+	for attempt := 0; ; attempt++ {
+		status, header, data, err := c.once(ctx, method, u, payload)
+		if err != nil {
+			return err
+		}
+		if status == http.StatusTooManyRequests && attempt < MaxRetries {
+			if err := sleep(ctx, retryAfter(header, data)); err != nil {
+				return err
+			}
+			continue
+		}
+		if status < 200 || status > 299 {
+			var e struct {
+				Error string `json:"error"`
+			}
+			msg := strings.TrimSpace(string(data))
+			if json.Unmarshal(data, &e) == nil && e.Error != "" {
+				msg = e.Error
+			}
+			if len(msg) > 300 {
+				msg = msg[:300]
+			}
+			return &APIError{Status: status, Message: msg}
+		}
+		if out == nil {
+			return nil
+		}
+		if err := json.Unmarshal(data, out); err != nil {
+			return fmt.Errorf("decode %s %s: %w", method, path, err)
+		}
+		return nil
+	}
+}
+
+func (c *Client) once(ctx context.Context, method, u string, payload []byte) (int, http.Header, []byte, error) {
+	var rd io.Reader
+	if payload != nil {
+		rd = bytes.NewReader(payload)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, rd)
 	if err != nil {
-		return err
+		return 0, nil, nil, err
 	}
 	req.Header.Set("Accept", "application/json")
-	if body != nil {
+	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if c.token != "" {
@@ -81,33 +139,34 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return 0, nil, nil, err
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		var e struct {
-			Error string `json:"error"`
+	return resp.StatusCode, resp.Header, data, err
+}
+
+// retryAfter reads Retry-After (seconds) or the radar's {"retryAfter": n},
+// defaulting to 10s and capped at 65s (the radar's windows are one minute).
+func retryAfter(h http.Header, body []byte) time.Duration {
+	secs := 0
+	if v, err := strconv.Atoi(strings.TrimSpace(h.Get("Retry-After"))); err == nil {
+		secs = v
+	} else {
+		var b struct {
+			RetryAfter int `json:"retryAfter"`
 		}
-		msg := strings.TrimSpace(string(data))
-		if json.Unmarshal(data, &e) == nil && e.Error != "" {
-			msg = e.Error
+		if json.Unmarshal(body, &b) == nil {
+			secs = b.RetryAfter
 		}
-		if len(msg) > 300 {
-			msg = msg[:300]
-		}
-		return &APIError{Status: resp.StatusCode, Message: msg}
 	}
-	if out == nil {
-		return nil
+	switch {
+	case secs <= 0:
+		secs = 10
+	case secs > 65:
+		secs = 65
 	}
-	if err := json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("decode %s %s: %w", method, path, err)
-	}
-	return nil
+	return time.Duration(secs) * time.Second
 }
 
 // Item is the subset of an item's fields fradar works with. Detail responses
