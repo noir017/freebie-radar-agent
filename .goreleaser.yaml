@@ -1,0 +1,30 @@
+version: 2
+
+project_name: fradar
+
+builds:
+  - main: ./cmd/fradar
+    binary: fradar
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin, windows, freebsd]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w
+      - -X main.version={{ .Version }}
+      - -X main.commit={{ .ShortCommit }}
+      - -X main.date={{ .Date }}
+
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files: [LICENSE, README.md, README.zh-CN.md, skills/**/*]
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  use: github

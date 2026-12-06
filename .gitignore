@@ -1,0 +1,6 @@
+/bin/
+/dist/
+/fradar
+*.test
+.DS_Store
+.worktrees/
