@@ -8,6 +8,7 @@ Agent CLI (`fradar`) for a [freebie-radar](https://github.com/ZiChuanLan/freebie
 - `internal/cli` commands, JSON output, exit codes; `apply.go` is the only batch write path
 - `internal/radar` HTTP client for the radar API (endpoints mirror the radar's `src/server/routes.ts`)
 - `internal/config` flags > env > config file
+- `internal/guard` `fradar guard`, the PreToolUse hook that only lets plain fradar commands through; keep its deny tests growing
 - `internal/guide` the review rules, embedded and printed by `fradar guide`
 - `skills/freebie-radar/SKILL.md` skill for agent harnesses; it points at `fradar guide` instead of repeating it
 

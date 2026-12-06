@@ -87,17 +87,21 @@ func parseDecisions(data []byte) ([]Decision, error) {
 
 func (a *app) apply(args []string) error {
 	var dry bool
+	var inline string
 	pos, err := flags("apply", args, func(fs *flag.FlagSet) {
 		fs.BoolVar(&dry, "dry-run", false, "validate and show the plan without writing")
+		fs.StringVar(&inline, "json", "", "decisions as a JSON argument instead of stdin")
 	})
 	if err != nil {
 		return err
 	}
 	if len(pos) > 0 {
-		return usagef("apply reads decisions from stdin, not arguments")
+		return usagef("apply takes decisions from --json or stdin, not positional arguments")
 	}
-	data, err := a.stdinData()
-	if err != nil {
+	var data []byte
+	if inline != "" {
+		data = []byte(inline)
+	} else if data, err = a.stdinData(); err != nil {
 		return err
 	}
 	ds, err := parseDecisions(data)

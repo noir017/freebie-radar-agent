@@ -40,18 +40,17 @@ go install github.com/noir017/freebie-radar-agent/cmd/fradar@latest
 ```sh
 fradar pending --limit 50          # 未处理的条目，最早的在前
 fradar show 123                    # 一条的全文
-fradar apply <<'EOF'               # 写回，并把这一批标记为已处理
-[{"id": 123, "kind": "freebie", "category": "ai", "action": "star", "note": "注册即送 API 额度"},
- {"id": 124, "kind": "noise", "action": "ignore"},
- {"id": 125}]
-EOF
+fradar apply --json '[            # 写回，并把这一批标记为已处理（也可以从 stdin 传 JSON）
+  {"id": 123, "kind": "freebie", "category": "ai", "action": "star", "note": "注册即送 API 额度"},
+  {"id": 124, "kind": "noise", "action": "ignore"},
+  {"id": 125}]'
 ```
 
 「已处理」用的是雷达自带的已读标记：`pending` 只返回未读的条目，`apply` 把写成功的每一条标成已读。
 agent 没给出判断的条目保持未处理，下一轮还会出现。
 审存量时，`fradar unread-ids` 列出全部未处理的 ID，可以切成几份交给几个 agent，各自用 `fradar pending --ids ...` 取。
 
-其他命令：`classify`、`mark`、`block list|add`、`sources [--failing]`、`taxonomy`、`guide`。完整列表见 `fradar help`。
+其他命令：`classify`、`mark`、`block list|add`、`sources [--failing]`、`taxonomy`、`guide`、`guard`。完整列表见 `fradar help`。
 
 ## 无人值守地跑
 
@@ -59,10 +58,19 @@ agent 没给出判断的条目保持未处理，下一轮还会出现。
 「运行 `fradar guide`，按它处理一批 `fradar pending --limit 80`。」
 一定要限制 agent 的工具：它读的是陌生人写的文字。
 
-以支持工具白名单的 agent 命令行为例：
+只靠 `Bash(fradar:*)` 这种前缀白名单**不够**。实测某个 agent 命令行能正确拒绝 `fradar x; cmd`、`&&`、管道和重定向，
+却照样执行了 `fradar $(cmd)` 里的 `cmd`。请把 `fradar guard` 加成 `PreToolUse` 钩子：它只放行单条、不带任何展开 /
+替换 / 重定向 / 命令串联（单引号内除外）的 `fradar …`，或者分隔符带引号的 `fradar apply <<'EOF' … EOF`，其余一律以退出码 `2` 拒绝并给出原因。
+
+```json
+{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "fradar guard"}]}]}}
+```
+
+以支持工具白名单和附加设置文件的 agent 命令行为例：
 
 ```sh
 agent -p --tools "Bash,WebFetch" --allowedTools "Bash(fradar:*) WebFetch" --permission-mode dontAsk \
+  --settings guard-hook.json \
   "运行 fradar guide，按它处理一批 fradar pending --limit 80。"
 ```
 

@@ -227,6 +227,19 @@ func TestApplyDryRunWritesNothing(t *testing.T) {
 	}
 }
 
+func TestApplyInlineJSON(t *testing.T) {
+	f := newFake()
+	srv := httptest.NewServer(f.handler(t))
+	defer srv.Close()
+	code, out, errs := run(t, srv, "", "apply", "--json", `[{"id":2,"action":"ignore","kind":"info"}]`)
+	if code != ExitOK {
+		t.Fatalf("exit %d: %s %s", code, out, errs)
+	}
+	if len(f.bodies["POST /api/items/batch"]) != 2 {
+		t.Fatalf("want ignore + read batches: %v", f.bodies["POST /api/items/batch"])
+	}
+}
+
 func TestDuplicateDecisionRejected(t *testing.T) {
 	if _, err := parseDecisions([]byte(`[{"id":1},{"id":1}]`)); err == nil {
 		t.Fatal("duplicate ids must be rejected")
@@ -257,5 +270,20 @@ func TestGuideNeedsNoConfig(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := Run([]string{"guide"}, strings.NewReader(""), &out, &errb); code != ExitOK || !strings.Contains(out.String(), "fradar apply") {
 		t.Fatalf("guide: %d %s", code, errb.String())
+	}
+}
+
+func TestGuardHook(t *testing.T) {
+	cases := map[string]int{
+		`{"tool_name":"Bash","tool_input":{"command":"fradar pending --limit 5"}}`:       ExitOK,
+		`{"tool_name":"Bash","tool_input":{"command":"fradar $(touch /tmp/x) version"}}`: 2,
+		`{"tool_name":"WebFetch","tool_input":{"url":"https://example.com"}}`:            ExitOK,
+		`not json`: 2,
+	}
+	for in, want := range cases {
+		var out, errb bytes.Buffer
+		if got := Run([]string{"guard"}, strings.NewReader(in), &out, &errb); got != want {
+			t.Errorf("guard(%s) = %d, want %d (%s)", in, got, want, errb.String())
+		}
 	}
 }

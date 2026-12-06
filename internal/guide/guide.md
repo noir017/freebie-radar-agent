@@ -11,18 +11,13 @@
 
 1. 取一批：`fradar pending --limit 50`；如果给你指定了 ID，就用 `fradar pending --ids 1,2,3`。
 2. 逐条判断。标题加摘要够判断就直接判；拿不准再 `fradar show <id>` 看全文；还拿不准且有链接，再打开链接核实。
-3. 把这一批的判断写成一个 JSON 数组，一次提交：
+3. 把这一批的判断写成一个 JSON 数组，用 `--json` 一次提交（整段 JSON 用单引号包住，note 里不要出现单引号）：
 
    ```
-   fradar apply <<'EOF'
-   [
-     {"id": 123, "kind": "freebie", "category": "ai", "action": "star", "note": "注册即送 20 美元 API 额度"},
-     {"id": 124, "kind": "noise", "action": "ignore", "note": "求助帖"},
-     {"id": 125}
-   ]
-   EOF
+   fradar apply --json '[{"id": 123, "kind": "freebie", "category": "ai", "action": "star", "note": "注册即送 20 美元 API 额度"}, {"id": 124, "kind": "noise", "action": "ignore", "note": "求助帖"}, {"id": 125}]'
    ```
 
+   - 每次只运行一条 fradar 命令，不要用 `;`、`&&`、管道、重定向或 `$(...)`，这些会被拒绝。
    - kind / category 和现在一样就省略，只写要改的。`{"id": 125}` 表示保持原判。
    - **这一批的每一条都要出现在数组里**。没出现的不会被标记已处理，下一轮会再出现。
    - apply 里失败的条目不会被标记已处理。看 `results` 里的 `error`，改正后只重提这几条。

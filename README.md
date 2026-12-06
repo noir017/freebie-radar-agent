@@ -44,11 +44,10 @@ Settings come from flags, then the environment, then `~/.config/fradar/config.en
 ```sh
 fradar pending --limit 50          # unprocessed items, oldest first
 fradar show 123                    # full text of one item
-fradar apply <<'EOF'               # write back and mark the batch processed
-[{"id": 123, "kind": "freebie", "category": "ai", "action": "star", "note": "free API credit on sign-up"},
- {"id": 124, "kind": "noise", "action": "ignore"},
- {"id": 125}]
-EOF
+fradar apply --json '[            # write back and mark the batch processed (or JSON on stdin)
+  {"id": 123, "kind": "freebie", "category": "ai", "action": "star", "note": "free API credit on sign-up"},
+  {"id": 124, "kind": "noise", "action": "ignore"},
+  {"id": 125}]'
 ```
 
 "Processed" is the radar's own read flag: `pending` returns unread items and `apply` marks every
@@ -56,7 +55,7 @@ decision it applied as read. Items an agent did not decide on stay pending for t
 For a backlog, `fradar unread-ids` lists every pending id so several agents can each take a slice
 with `fradar pending --ids ...`.
 
-Other commands: `classify`, `mark`, `block list|add`, `sources [--failing]`, `taxonomy`, `guide`.
+Other commands: `classify`, `mark`, `block list|add`, `sources [--failing]`, `taxonomy`, `guide`, `guard`.
 Run `fradar help` for the full list.
 
 ## Running it unattended
@@ -65,10 +64,21 @@ Run any headless coding agent on a schedule, allow it to execute `fradar` and no
 and give it a short prompt such as: *"Run `fradar guide` and follow it for one batch of `fradar pending --limit 80`."*
 Restricting the agent's tools matters: it reads text written by strangers.
 
-For example, with an agent CLI that supports tool allow-lists:
+A prefix allow-list like `Bash(fradar:*)` is **not enough**. In testing, a harness that correctly
+refused `fradar x; cmd`, `&&`, pipes and redirects still ran `fradar $(cmd)`, executing `cmd`.
+Add `fradar guard` as a `PreToolUse` hook: it only lets through a single plain `fradar …` command
+(no expansion, substitution, redirection or lists outside single quotes) or
+`fradar apply <<'EOF' … EOF` with a quoted delimiter, and exits `2` with the reason otherwise.
+
+```json
+{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "fradar guard"}]}]}}
+```
+
+For example, with an agent CLI that supports tool allow-lists and a settings file:
 
 ```sh
 agent -p --tools "Bash,WebFetch" --allowedTools "Bash(fradar:*) WebFetch" --permission-mode dontAsk \
+  --settings guard-hook.json \
   "Run fradar guide and follow it for one batch of fradar pending --limit 80."
 ```
 

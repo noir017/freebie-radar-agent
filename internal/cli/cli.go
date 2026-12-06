@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/noir017/freebie-radar-agent/internal/config"
+	"github.com/noir017/freebie-radar-agent/internal/guard"
 	"github.com/noir017/freebie-radar-agent/internal/guide"
 	"github.com/noir017/freebie-radar-agent/internal/radar"
 )
@@ -43,7 +44,7 @@ Usage: fradar [--url URL] [--config FILE] [--pretty] <command> [args]
 Review loop:
   pending [--limit N] [--ids 1,2,3] [--include-done]   unprocessed items (oldest first)
   show <id>                                            one item with full text
-  apply [--dry-run] < decisions.json                   classify / star / ignore, then mark done
+  apply [--dry-run] [--json '[...]'] < decisions.json  classify / star / ignore, then mark done
   guide                                                the review rules for agents
 
 Other:
@@ -54,6 +55,7 @@ Other:
   sources [--failing]                                  collector status
   taxonomy                                             valid kinds / categories / obtain modes
   health                                               reachability and whether the token is admin
+  guard                                                PreToolUse hook: allow only plain fradar commands (exit 2 = deny)
   version
 
 Settings: FRADAR_URL, FRADAR_TOKEN or FRADAR_TOKEN_CMD, FRADAR_CONFIG
@@ -97,6 +99,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "guide":
 		fmt.Fprint(stdout, guide.Text)
 		return ExitOK
+	case "guard":
+		return runGuard(stdin, stderr)
 	}
 
 	cfg, err := config.Load(base)
@@ -499,11 +503,36 @@ func (a *app) health(args []string) error {
 	return a.emit(map[string]any{"health": h, "admin": auth["isAdmin"] == true})
 }
 
+// runGuard is a PreToolUse hook for agent harnesses (Claude Code style): it
+// reads {"tool_name": ..., "tool_input": {"command": ...}} on stdin and exits 2
+// with the reason on stderr when a Bash command is not a plain fradar call.
+func runGuard(stdin io.Reader, stderr io.Writer) int {
+	var ev struct {
+		ToolName  string `json:"tool_name"`
+		ToolInput struct {
+			Command string `json:"command"`
+		} `json:"tool_input"`
+	}
+	data, err := io.ReadAll(io.LimitReader(stdin, 4<<20))
+	if err != nil || json.Unmarshal(data, &ev) != nil {
+		fmt.Fprintln(stderr, "fradar guard: unreadable hook input; refusing")
+		return 2
+	}
+	if ev.ToolName != "Bash" {
+		return ExitOK
+	}
+	if err := guard.Check(ev.ToolInput.Command); err != nil {
+		fmt.Fprintf(stderr, "blocked by fradar guard: %v. Run fradar commands only, one per call, without shell syntax; pass decisions with fradar apply --json '[...]'.\n", err)
+		return 2
+	}
+	return ExitOK
+}
+
 // stdinData reads all of stdin, refusing an interactive terminal.
 func (a *app) stdinData() ([]byte, error) {
 	if f, ok := a.in.(*os.File); ok {
 		if st, err := f.Stat(); err == nil && st.Mode()&os.ModeCharDevice != 0 {
-			return nil, usagef("apply reads decisions from stdin (JSON array or JSON lines)")
+			return nil, usagef("apply needs decisions: --json '[...]' or JSON on stdin")
 		}
 	}
 	return io.ReadAll(io.LimitReader(a.in, 8<<20))
