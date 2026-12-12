@@ -5,11 +5,17 @@
 // tend to reject `fradar x; cmd` but still run `fradar $(cmd)`, so a prompt
 // injection in a post could execute anything. Check accepts only:
 //
-//   - one line starting with `fradar`, with no shell expansion, substitution,
-//     redirection, pipes, lists or globbing outside single quotes; or
-//   - `fradar apply [--dry-run] <<'DELIM'` followed by a body and a final
-//     DELIM line, with a quoted delimiter (so the body is never expanded) that
-//     does not appear earlier in the body.
+//   - one line `fradar [--pretty] <command> …` with command in Commands, and
+//     no shell expansion, substitution, redirection, pipes, lists or globbing
+//     outside single quotes; or
+//   - `fradar [--pretty] apply [--dry-run] <<'DELIM'` followed by a body and a
+//     final DELIM line, with a quoted delimiter (so the body is never
+//     expanded) that does not appear earlier in the body.
+//
+// The head is matched on the raw text, so the global flags that choose the
+// server or the config file (--url, --config, in any spelling or quoting)
+// are refused. Flags after the command are safe: global flag parsing stops at
+// the first non-flag argument, and no command parses --url or --config itself.
 package guard
 
 import (
@@ -19,7 +25,24 @@ import (
 	"strings"
 )
 
-var heredocHead = regexp.MustCompile(`^fradar apply( --dry-run)? <<'([A-Za-z_][A-Za-z0-9_]*)'$`)
+// Commands are the fradar commands an agent may run.
+var Commands = []string{
+	"guide", "pending", "show", "apply", "taxonomy", "block", "sources",
+	"health", "unread-ids", "version", "help",
+}
+
+var (
+	lineHead    = regexp.MustCompile(`^fradar(?: --pretty)?(?: (?:` + alternation(Commands) + `)(?: |$)|$)`)
+	heredocHead = regexp.MustCompile(`^fradar(?: --pretty)? apply(?: --dry-run)? <<'([A-Za-z_][A-Za-z0-9_]*)'$`)
+)
+
+func alternation(words []string) string {
+	q := make([]string, len(words))
+	for i, w := range words {
+		q[i] = regexp.QuoteMeta(w)
+	}
+	return strings.Join(q, "|")
+}
 
 // Check returns nil if cmd is safe to run, or an error explaining the refusal.
 func Check(cmd string) error {
@@ -33,7 +56,7 @@ func Check(cmd string) error {
 	if m == nil {
 		return errors.New("multi-line commands are only allowed as: fradar apply <<'EOF' … EOF (quoted delimiter)")
 	}
-	delim := m[2]
+	delim := m[1]
 	body := lines[1:]
 	last := strings.TrimRight(body[len(body)-1], "\r")
 	if last != delim {
@@ -48,8 +71,8 @@ func Check(cmd string) error {
 }
 
 func checkLine(s string) error {
-	if s != "fradar" && !strings.HasPrefix(s, "fradar ") {
-		return errors.New("only fradar commands are allowed")
+	if !lineHead.MatchString(s) {
+		return fmt.Errorf("only `fradar [--pretty] <command> …` is allowed, with command one of %s; other global flags are refused", strings.Join(Commands, ", "))
 	}
 	const (
 		plain = iota

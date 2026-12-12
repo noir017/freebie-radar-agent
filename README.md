@@ -66,9 +66,10 @@ Restricting the agent's tools matters: it reads text written by strangers.
 
 A prefix allow-list like `Bash(fradar:*)` is **not enough**. In testing, a harness that correctly
 refused `fradar x; cmd`, `&&`, pipes and redirects still ran `fradar $(cmd)`, executing `cmd`.
-Add `fradar guard` as a `PreToolUse` hook: it only lets through a single plain `fradar …` command
-(no expansion, substitution, redirection or lists outside single quotes) or
-`fradar apply <<'EOF' … EOF` with a quoted delimiter, and exits `2` with the reason otherwise.
+Add `fradar guard` as a `PreToolUse` hook: it only lets through a single plain `fradar <command> …`
+(review commands only, no global flags except `--pretty`, no expansion, substitution, redirection or
+lists outside single quotes) or `fradar apply <<'EOF' … EOF` with a quoted delimiter, and exits `2`
+with the reason otherwise.
 
 ```json
 {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "fradar guard"}]}]}}

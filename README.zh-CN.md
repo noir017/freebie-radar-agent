@@ -60,7 +60,8 @@ agent 没给出判断的条目保持未处理，下一轮还会出现。
 
 只靠 `Bash(fradar:*)` 这种前缀白名单**不够**。实测某个 agent 命令行能正确拒绝 `fradar x; cmd`、`&&`、管道和重定向，
 却照样执行了 `fradar $(cmd)` 里的 `cmd`。请把 `fradar guard` 加成 `PreToolUse` 钩子：它只放行单条、不带任何展开 /
-替换 / 重定向 / 命令串联（单引号内除外）的 `fradar …`，或者分隔符带引号的 `fradar apply <<'EOF' … EOF`，其余一律以退出码 `2` 拒绝并给出原因。
+替换 / 重定向 / 命令串联（单引号内除外）的 `fradar <子命令> …`（只限审核要用的子命令，全局参数只认 `--pretty`），
+或者分隔符带引号的 `fradar apply <<'EOF' … EOF`，其余一律以退出码 `2` 拒绝并给出原因。
 
 ```json
 {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "fradar guard"}]}]}}

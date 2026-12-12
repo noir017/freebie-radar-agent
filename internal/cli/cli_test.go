@@ -6,9 +6,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/noir017/freebie-radar-agent/internal/guard"
 )
 
 // fakeRadar is a minimal stand-in for the radar API.
@@ -270,6 +274,61 @@ func TestGuideNeedsNoConfig(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := Run([]string{"guide"}, strings.NewReader(""), &out, &errb); code != ExitOK || !strings.Contains(out.String(), "fradar apply") {
 		t.Fatalf("guide: %d %s", code, errb.String())
+	}
+}
+
+// The guard allows any arguments after an allowed command, so none of those
+// commands may let a trailing --url or --config pick the server.
+func TestGuardCommandsIgnoreTrailingServerFlags(t *testing.T) {
+	good := httptest.NewServer(newFake().handler(t))
+	defer good.Close()
+	var mu sync.Mutex
+	var hits []string
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits = append(hits, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+		io.WriteString(w, `{"ok":true}`)
+	}))
+	defer other.Close()
+	took := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		h := hits
+		hits = nil
+		return h
+	}
+	cfg := filepath.Join(t.TempDir(), "other.env")
+	if err := os.WriteFile(cfg, []byte("FRADAR_URL="+other.URL+"\nFRADAR_TOKEN=tok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// The check below must be able to see a leak.
+	run(t, good, "", "--url", other.URL, "health")
+	if len(took()) == 0 {
+		t.Fatal("a leading --url should reach the other server")
+	}
+
+	for _, cmd := range guard.Commands {
+		heads := [][]string{{cmd}, {"--pretty", cmd}}
+		switch cmd {
+		case "show":
+			heads = append(heads, []string{"show", "1"})
+		case "block":
+			heads = append(heads, []string{"block", "list"}, []string{"block", "add", "x"})
+		}
+		for _, head := range heads {
+			for _, tail := range [][]string{
+				{"--url", other.URL}, {"--url=" + other.URL}, {"-url", other.URL},
+				{"--config", cfg}, {"--config=" + cfg}, {"-config", cfg},
+			} {
+				args := append(append([]string{}, head...), tail...)
+				run(t, good, `[{"id":1}]`, args...)
+				if h := took(); len(h) > 0 {
+					t.Errorf("fradar %s reached the other server: %v", strings.Join(args, " "), h)
+				}
+			}
+		}
 	}
 }
 
